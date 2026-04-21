@@ -1,0 +1,54 @@
+emulate -L zsh
+# Lazy-load completions for a registered command. CRITICAL: this function is
+# invoked by the stub on EVERY tab-complete (zsh only sources the stub file
+# once per session; our job is to check the cache key every call and re-source
+# the per-version cache when it changes).
+local cmd=$1
+shift
+(( $+commands[$cmd] )) || return 0
+
+local key cache
+key=$(__mcomp_cache_key $cmd) || return 0
+
+# Session memo: what version did we load last for this command?
+typeset -gA __mcomp_loaded_key
+
+if [[ ${__mcomp_loaded_key[$cmd]-} == $key ]]; then
+    # Same version as last time, the real completion is already defined.
+    if (( $+functions[_$cmd] )); then
+        _$cmd "$@"
+    fi
+    return
+fi
+
+cache=$(__mcomp_cache_path $cmd $key)
+
+if [[ ! -f $cache ]]; then
+    # Cache miss: look up strategy via the python plumbing.
+    local row strategy gen_args
+    row=$(__mcomp_py reg-get $cmd 2>/dev/null) || return 0
+    strategy=${row%%$'\t'*}
+    gen_args=${row#*$'\t'}
+    [[ $strategy == $gen_args ]] && gen_args=""   # no tab in row → no generator
+
+    # Shell-token substitution so one registry entry covers fish + zsh.
+    gen_args=${gen_args//\{shell\}/zsh}
+
+    mkdir -p "${cache:h}"
+    case $strategy in
+        native)      __mcomp_gen_native $cmd $cache "$gen_args" ;;
+        bash-bridge) __mcomp_gen_bash   $cmd $cache "$gen_args" ;;
+        static)      return 0 ;;
+        *)           print -u2 "mcomp: unknown strategy '$strategy' for $cmd"; return 1 ;;
+    esac
+fi
+
+[[ -f $cache ]] || return 0
+# A completion stub must never propagate errors to the user's shell.
+source $cache 2>/dev/null || return 0
+__mcomp_loaded_key[$cmd]=$key
+
+if (( $+functions[_$cmd] )); then
+    _$cmd "$@" 2>/dev/null
+fi
+return 0

@@ -1,0 +1,7 @@
+emulate -L zsh
+local py=${__mcomp_lib}/mcomp.py
+if [[ ! -x $py ]]; then
+    print -u2 "mcomp: plumbing not installed at $py"
+    return 127
+fi
+command python3 $py "$@"

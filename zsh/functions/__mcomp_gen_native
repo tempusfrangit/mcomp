@@ -1,0 +1,23 @@
+emulate -L zsh
+local cmd=$1 cache=$2 gen=$3
+[[ -z $gen ]] && return 1
+
+# Pre-validate: first token must resolve to an executable *file* on PATH.
+# $+commands[name] returns true for directories too, so use whence -p.
+local head=${gen%% *}
+whence -p -- "$head" >/dev/null 2>&1 || return 1
+
+local tmp=$cache.tmp.$$
+if ! eval "$gen" >$tmp 2>/dev/null; then
+    rm -f $tmp
+    return 1
+fi
+
+# Reject empty / broken generator output. `zsh -n` only lexes, so sourcing
+# in a subshell catches semantic breakage a lexer misses.
+if [[ ! -s $tmp ]] || ! zsh -c "source $tmp" >/dev/null 2>&1; then
+    rm -f $tmp
+    return 1
+fi
+
+mv $tmp $cache

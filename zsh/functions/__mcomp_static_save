@@ -1,0 +1,22 @@
+emulate -L zsh
+if (( $# < 1 )); then
+    print -u2 "usage: __mcomp_static_save <cmd> [file]     # or pipe zsh completions on stdin"
+    return 2
+fi
+
+local cmd=$1 src=${2-}
+local key
+key=$(__mcomp_cache_key $cmd) || { print -u2 "mcomp: '$cmd' not on PATH"; return 1 }
+
+local cache
+cache=$(__mcomp_cache_path $cmd $key)
+mkdir -p "${cache:h}"
+
+if [[ -n $src ]]; then
+    [[ -f $src ]] || { print -u2 "mcomp: no such file: $src"; return 1 }
+    cp $src $cache
+else
+    cat > $cache
+fi
+
+print "saved: $cache"

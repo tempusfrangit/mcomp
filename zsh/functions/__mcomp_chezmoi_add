@@ -1,0 +1,10 @@
+emulate -L zsh
+local enabled
+enabled=$(__mcomp_py cfg-get sync.chezmoi 2>/dev/null) || true
+[[ $enabled == true ]] || return 0
+(( $+commands[chezmoi] )) || return 0
+local p
+for p in "$@"; do
+    [[ -e $p ]] || continue
+    chezmoi add --quiet "$p" 2>/dev/null || true
+done

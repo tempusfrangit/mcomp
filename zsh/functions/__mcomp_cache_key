@@ -1,0 +1,12 @@
+emulate -L zsh
+local cmd=$1 bin real
+bin=$(command -v -- $cmd 2>/dev/null) || return 1
+[[ -z $bin ]] && return 1
+
+if (( $+commands[mise] )); then
+    real=$(mise which $cmd 2>/dev/null)
+fi
+[[ -z $real ]] && real=$(realpath -- $bin 2>/dev/null)
+[[ -z $real ]] && real=$bin
+
+printf '%s' "$real" | shasum -a 256 | cut -c1-16

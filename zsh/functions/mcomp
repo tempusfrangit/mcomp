@@ -1,0 +1,245 @@
+emulate -L zsh
+local sub=${1-}
+shift 2>/dev/null || true
+
+case $sub in
+    add)
+        # `-s`/`--strategy` flag; default strategy: native.
+        local _strat=native
+        local -a _pos=()
+        local _parse_err=0
+        while (( $# )); do
+            case $1 in
+                --strategy=*)
+                    _strat=${1#--strategy=}
+                    ;;
+                --strategy|-s)
+                    if (( $# < 2 )); then
+                        print -u2 "mcomp: '$1' requires a value"
+                        _parse_err=1
+                        break
+                    fi
+                    _strat=$2
+                    shift
+                    ;;
+                --)
+                    shift
+                    _pos+=("$@")
+                    break
+                    ;;
+                -*)
+                    print -u2 "mcomp: unknown flag: $1"
+                    _parse_err=1
+                    break
+                    ;;
+                *)
+                    _pos+=("$1")
+                    ;;
+            esac
+            shift
+        done
+
+        if (( _parse_err )) || (( ${#_pos} < 1 )); then
+            print -u2 "usage: mcomp add [-s|--strategy=<native|bash-bridge|static>] <cmd> [generator...]"
+            return 2
+        fi
+
+        local _cmd=${_pos[1]}
+        local -a _gen=()
+        if (( ${#_pos} > 1 )); then
+            _gen=("${_pos[@]:1}")
+        fi
+
+        # Default generator by strategy when none was provided.
+        if (( ${#_gen} == 0 )); then
+            case $_strat in
+                native)      _gen=($_cmd completion '{shell}') ;;
+                bash-bridge) _gen=($_cmd completion bash) ;;
+            esac
+        fi
+
+        __mcomp_register $_cmd $_strat "${_gen[@]}" || return 1
+
+        if [[ $_strat != static && ${#_gen} -gt 0 ]]; then
+            local _gen_str="${_gen[*]}"
+            local _gen_subst=${_gen_str//\{shell\}/zsh}
+            local _head=${_gen_subst%% *}
+            if [[ -n $_head ]] && ! whence -p -- "$_head" >/dev/null 2>&1; then
+                print -u2 "mcomp: warning: '$_head' is not on PATH. Generator will be a no-op at load time."
+                print -u2 "mcomp: hint: generators are full commands. E.g.:"
+                print -u2 "  mcomp add $_cmd -s $_strat '$_cmd $_gen_str'"
+            fi
+        fi
+        __mcomp_chezmoi_add "$(__mcomp_py reg-path)"
+        ;;
+
+    rm|remove)
+        if (( $# != 1 )); then
+            print -u2 "usage: mcomp rm <cmd>"
+            return 2
+        fi
+        local cmd=$1
+        if ! __mcomp_py reg-rm $cmd 2>/dev/null; then
+            print -u2 "mcomp: '$cmd' is not registered"
+            return 1
+        fi
+        # Stubs in both shells.
+        rm -f "${__mcomp_stubdir:-$HOME/.config/mcomp/zsh/completions}/_$cmd"
+        rm -f "$HOME/.config/fish/completions/$cmd.fish"
+        # Caches in both shells.
+        local zsh_cache=${__mcomp_cache:-$HOME/.cache/mcomp/zsh}
+        rm -rf "$zsh_cache/$cmd" "$HOME/.cache/mcomp/fish/$cmd"
+        __mcomp_chezmoi_add "$(__mcomp_py reg-path)"
+        print "mcomp: removed $cmd"
+        ;;
+
+    save)
+        __mcomp_static_save "$@" || return 1
+        local cmd=$1 k
+        k=$(__mcomp_cache_key $cmd 2>/dev/null) && \
+            __mcomp_chezmoi_add "$(__mcomp_cache_path $cmd $k)"
+        ;;
+
+    list|ls)
+        local _verbose=0
+        local a
+        for a in "$@"; do
+            case $a in
+                -v|--verbose) _verbose=1 ;;
+                *) print -u2 "mcomp: unknown arg to list: $a"; return 2 ;;
+            esac
+        done
+
+        local -a _rows=(${(f)"$(__mcomp_py reg-list 2>/dev/null)"})
+        if (( ${#_rows} == 0 )); then
+            print "(empty; use 'mcomp add')"
+            return 0
+        fi
+
+        local row f1 f2 f3
+        if (( _verbose == 0 )); then
+            printf '%-20s %-12s %s\n' COMMAND STRATEGY GENERATOR
+            for row in $_rows; do
+                IFS=$'\t' read -r f1 f2 f3 <<<"$row"
+                [[ -z $f1 ]] && continue
+                printf '%-20s %-12s %s\n' "$f1" "$f2" "$f3"
+            done
+        else
+            for row in $_rows; do
+                IFS=$'\t' read -r f1 f2 f3 <<<"$row"
+                [[ -z $f1 ]] && continue
+                print -- "$f1"
+                print -- "  strategy:  $f2"
+                [[ -n $f3 ]] && print -- "  generator: $f3"
+
+                if (( $+commands[$f1] )) || whence -p -- "$f1" >/dev/null 2>&1; then
+                    local active=""
+                    (( $+commands[mise] )) && active=$(mise which $f1 2>/dev/null)
+                    [[ -z $active ]] && active=$(whence -p -- "$f1" 2>/dev/null)
+                    [[ -n $active ]] && active=$(realpath -- "$active" 2>/dev/null || print -- "$active")
+                    print -- "  active:    $active"
+                    local key=$(__mcomp_cache_key "$f1" 2>/dev/null)
+                    if [[ -n $key ]]; then
+                        local cache=$(__mcomp_cache_path "$f1" "$key")
+                        local tag=miss
+                        [[ -f $cache ]] && tag=hit
+                        print -- "  key:       $key"
+                        print -- "  cache:     $cache ($tag)"
+                    fi
+                else
+                    print -- "  active:    (not on PATH)"
+                fi
+                print
+            done
+        fi
+        ;;
+
+    clear)
+        # Cache is global across shells. Clear both.
+        local zsh_cache=${__mcomp_cache:-$HOME/.cache/mcomp/zsh}
+        local fish_cache=$HOME/.cache/mcomp/fish
+        if (( $# == 0 )); then
+            rm -rf "$zsh_cache" "$fish_cache"
+            mkdir -p "$zsh_cache" "$fish_cache"
+            print "mcomp: cache cleared (fish + zsh)"
+        else
+            rm -rf "$zsh_cache/$1" "$fish_cache/$1"
+            print "mcomp: cache cleared for $1 (fish + zsh)"
+        fi
+        ;;
+
+    key)
+        if (( $# != 1 )); then
+            print -u2 "usage: mcomp key <cmd>"
+            return 2
+        fi
+        __mcomp_cache_key $1
+        ;;
+
+    path)
+        if (( $# != 1 )); then
+            print -u2 "usage: mcomp path <cmd>"
+            return 2
+        fi
+        local k
+        k=$(__mcomp_cache_key $1) || return 1
+        __mcomp_cache_path $1 $k
+        ;;
+
+    config)
+        if (( $# == 0 )); then
+            __mcomp_py cfg-list
+        else
+            case $1 in
+                get)
+                    (( $# == 2 )) || return 2
+                    __mcomp_py cfg-get $2
+                    ;;
+                set)
+                    (( $# == 3 )) || return 2
+                    __mcomp_py cfg-set $2 $3
+                    ;;
+                unset)
+                    (( $# == 2 )) || return 2
+                    __mcomp_py cfg-unset $2
+                    ;;
+                list)
+                    __mcomp_py cfg-list
+                    ;;
+                *)
+                    print -u2 "usage: mcomp config [list|get <k>|set <k> <v>|unset <k>]"
+                    return 2
+                    ;;
+            esac
+        fi
+        ;;
+
+    ''|help|-h|--help)
+        cat <<'EOF'
+mcomp: mise-aware, version-keyed shell completions.
+
+  mcomp add <cmd> [-s|--strategy=native|bash-bridge|static] [generator...]
+      default strategy: native
+      default generator:
+          native       = '<cmd> completion {shell}'
+          bash-bridge  = '<cmd> completion bash'
+          static       = (none; feed with 'mcomp save')
+  mcomp rm  <cmd>                             # unregister + remove stub + drop cache
+  mcomp save <cmd> [file]                     # cache completions for the active version
+  mcomp list                                  # show registered commands
+  mcomp clear [cmd]                           # wipe cache (all, or one command)
+  mcomp key  <cmd>                            # debug: active cache key
+  mcomp path <cmd>                            # debug: active cache file path
+  mcomp config [list|get <k>|set <k> <v>|unset <k>]
+
+Config keys:
+  sync.chezmoi=true   # auto 'chezmoi add' on registry + static snapshot changes
+EOF
+        ;;
+
+    *)
+        print -u2 "mcomp: unknown subcommand: $sub"
+        print -u2 "run 'mcomp help'"
+        return 2
+        ;;
+esac

@@ -1,0 +1,48 @@
+# Tools for smoke-testing mcomp's per-version cache behavior.
+# fish, zsh, python are not listed. Host-provided (homebrew / system), not mise.
+#
+# Pinned on purpose. `latest` would move under tests and invalidate cache-key
+# expectations. Bump deliberately and re-run smoke.
+
+[settings]
+experimental = true
+lockfile     = true
+
+[tools]
+kubectl   = "1.29.4"
+helm      = "3.14.3"
+gh        = "2.45.0"
+terraform = "1.7.5"
+node      = "20.11.1"   # provides npm for the bash-bridge smoke case
+ruff      = "0.15.11"
+bats      = "1.11.0"
+shellcheck = "0.11.0"
+
+# --- tasks ----------------------------------------------------------------
+
+[tasks.lint]
+description = "ruff + fish/zsh native + shellcheck"
+run = "./scripts/lint.sh"
+
+[tasks.format]
+description = "ruff format, fish_indent write"
+run = '''
+ruff format lib/mcomp.py
+fish_indent -w fish/install.fish fish/functions/*.fish fish/completions/*.fish
+'''
+
+[tasks.test]
+description = "bats integration + python unittest"
+depends = ["lint"]
+run = '''
+python3 -m unittest discover -s tests/python -t tests/python -v
+bats tests/bats
+'''
+
+[tasks.smoke]
+description = "full one-shot install in a throwaway HOME"
+run = "./scripts/smoke.sh"
+
+[tasks.ci]
+description = "everything; same order as CI"
+depends = ["lint", "test", "smoke"]
