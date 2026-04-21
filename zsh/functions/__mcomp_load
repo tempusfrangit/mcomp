@@ -5,6 +5,10 @@ emulate -L zsh
 # the per-version cache when it changes).
 local cmd=$1
 shift
+
+# Reentrancy guard for generator-validation subshells (see __mcomp_gen_native).
+[[ -n ${MCOMP_VALIDATE_QUIET-} ]] && return 0
+
 (( $+commands[$cmd] )) || return 0
 
 local key cache
@@ -44,9 +48,15 @@ if [[ ! -f $cache ]]; then
 fi
 
 [[ -f $cache ]] || return 0
+
+# Set the memo BEFORE sourcing. Some generated completion scripts reentrantly
+# trigger compsys for this same command (e.g. helm's fish script does
+# `complete --do-complete`, and zsh generators can similarly retrigger
+# _call_function). Without a memo entry the recursion wipes in-progress specs.
+__mcomp_loaded_key[$cmd]=$key
+
 # A completion stub must never propagate errors to the user's shell.
 source $cache 2>/dev/null || return 0
-__mcomp_loaded_key[$cmd]=$key
 
 if (( $+functions[_$cmd] )); then
     _$cmd "$@" 2>/dev/null

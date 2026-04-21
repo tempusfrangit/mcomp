@@ -1,5 +1,13 @@
 function __mcomp_load --description 'lazy-load completions for a registered command; re-source when the active version changes'
     set -l cmd $argv[1]
+
+    # Short-circuit when invoked reentrantly by a generator-validation
+    # subshell. Many Cobra-generated completion scripts call
+    # `complete --do-complete "<cmd> "` at source time, which autoloads our
+    # stub, which would otherwise kick off a fresh generate+validate cycle
+    # cross-process. That recursion has no in-process memo to guard it.
+    test -n "$MCOMP_VALIDATE_QUIET"; and return 0
+
     command -v -- $cmd >/dev/null 2>&1; or return 0
 
     set -l key (__mcomp_cache_key $cmd); or return 0
@@ -38,17 +46,22 @@ function __mcomp_load --description 'lazy-load completions for a registered comm
     end
 
     if test -f $cache
-        # Wipe in-memory completions from the previous version (if any) and
-        # re-source. Harmless on first load (there's nothing to erase).
         complete --erase -c $cmd 2>/dev/null
-        source $cache 2>/dev/null
 
+        # Set the memo BEFORE sourcing. Some generated completion scripts
+        # reentrantly trigger fish's autoload for this same command (e.g.
+        # helm's script does `complete --do-complete "helm "` at source time
+        # to flush prior completions). Without a memo entry, the autoload
+        # would call __mcomp_load again, erase the specs the outer source is
+        # in the middle of registering, and recurse.
         if test -n "$idx"
             set -g __mcomp_loaded_keys[$idx] $key
         else
             set -g -a __mcomp_loaded_cmds $cmd
             set -g -a __mcomp_loaded_keys $key
         end
+
+        source $cache 2>/dev/null
     end
     return 0
 end

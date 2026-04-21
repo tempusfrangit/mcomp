@@ -15,7 +15,7 @@ fi
 
 # Reject empty / broken generator output. `zsh -n` only lexes, so sourcing
 # in a subshell catches semantic breakage a lexer misses.
-if [[ ! -s $tmp ]] || ! zsh -c "source $tmp" >/dev/null 2>&1; then
+if [[ ! -s $tmp ]] || ! MCOMP_VALIDATE_QUIET=1 zsh -c "source $tmp" >/dev/null 2>&1; then
     rm -f $tmp
     return 1
 fi

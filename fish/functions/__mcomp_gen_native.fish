@@ -27,7 +27,7 @@ function __mcomp_gen_native --description 'strategy: run a fish-completion gener
     # because `(X)` looks lexically like a command substitution. We need a
     # real parse pass, which `fish -c 'source ...'` gives us in a subshell
     # (any side-effects stay contained).
-    if test ! -s $tmp; or not fish -c "source $tmp" 2>/dev/null
+    if test ! -s $tmp; or not env MCOMP_VALIDATE_QUIET=1 fish -c "source $tmp" 2>/dev/null
         rm -f $tmp
         return 1
     end
