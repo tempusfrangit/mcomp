@@ -62,6 +62,22 @@ function mcomp --description 'manage mise-aware, version-keyed completions'
 
             __mcomp_register $cmd $strategy $gen; or return 1
 
+            # For native, warn if the generator hardcodes a shell name where
+            # `{shell}` belongs. A hardcoded `fish` works when added from fish
+            # but produces fish syntax for a zsh session, which fails to source.
+            # bash-bridge intentionally hardcodes `bash` and is skipped here.
+            if test $strategy = native; and test (count $gen) -ge 1
+                for tok in (string split ' ' -- (string join ' ' -- $gen))
+                    switch $tok
+                        case fish zsh bash
+                            echo "mcomp: warning: '$tok' is hardcoded in the generator." >&2
+                            echo "mcomp: hint: use '{shell}' so a single entry serves both fish and zsh." >&2
+                            echo "       e.g. 'mcomp add $cmd $cmd completion {shell}'" >&2
+                            break
+                    end
+                end
+            end
+
             # Sanity-check the generator's first token against PATH so missing
             # command prefixes surface now, not at the next tab-complete.
             if test $strategy != static; and test (count $gen) -ge 1
