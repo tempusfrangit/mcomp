@@ -60,6 +60,24 @@ case $sub in
 
         __mcomp_register $_cmd $_strat "${_gen[@]}" || return 1
 
+        # For native, warn if the generator hardcodes a shell name where
+        # `{shell}` belongs. A hardcoded `zsh` works when added from zsh but
+        # produces zsh syntax for a fish session, which fails to source.
+        # bash-bridge intentionally hardcodes `bash` and is skipped here.
+        if [[ $_strat == native && ${#_gen} -gt 0 ]]; then
+            local _tok
+            for _tok in ${=_gen[*]}; do
+                case $_tok in
+                    fish|zsh|bash)
+                        print -u2 "mcomp: warning: '$_tok' is hardcoded in the generator."
+                        print -u2 "mcomp: hint: use '{shell}' so a single entry serves both fish and zsh."
+                        print -u2 "       e.g. 'mcomp add $_cmd $_cmd completion {shell}'"
+                        break
+                        ;;
+                esac
+            done
+        fi
+
         if [[ $_strat != static && ${#_gen} -gt 0 ]]; then
             local _gen_str="${_gen[*]}"
             local _gen_subst=${_gen_str//\{shell\}/zsh}
