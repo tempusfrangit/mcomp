@@ -30,4 +30,10 @@ if (( ! $+functions[_main_complete] )); then
     compinit -u
 fi
 
+# Heal any registry entries whose stubs are missing on disk (e.g. added
+# from fish when this dir didn't yet exist; deleted by a dotfiles sync).
+# Runs AFTER compinit so the initial fpath scan sees existing stubs; heal
+# itself re-runs compinit when it writes new ones.
+__mcomp_heal
+
 unset _mcomp_fn _mcomp_cmp f

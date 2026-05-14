@@ -97,9 +97,15 @@ if not test -f $mcomp/registry.json
     echo '{}' >$mcomp/registry.json
 end
 
-# conf.d env + PWD handler (stamped). The PWD handler exists because fish
-# only autoloads a completion stub once per session; without it, `cd` into a
-# repo with a different mise-pinned version would keep the old completions.
+# conf.d env + event handlers (stamped). Two handlers because fish only
+# autoloads a completion stub once per session:
+#   - __mcomp_on_pwd:  `cd` into a repo with a different mise pin.
+#   - __mcomp_on_path: mid-session version swap (`mise use`, `mise shell`,
+#                     direnv) that mutates PATH without changing cwd. zsh
+#                     re-checks on every tab so it doesn't need this.
+# Plus __mcomp_heal at the end: rebuilds stubs that exist in the registry
+# but not on disk (e.g. added from zsh when fish's completions dir didn't
+# yet exist; deleted by a dotfiles sync).
 begin
     echo $marker
     echo "set -gx MCOMP_ROOT $mcomp"
@@ -119,6 +125,17 @@ begin
     echo "        __mcomp_load \$cmd"
     echo "    end"
     echo end
+    echo ""
+    echo "# On PATH change, same loop. Catches \`mise use\`, \`mise shell\`,"
+    echo "# direnv flows — anything that swaps the active binary without a cd."
+    echo "function __mcomp_on_path --on-variable PATH"
+    echo "    for cmd in \$__mcomp_loaded_cmds"
+    echo "        __mcomp_load \$cmd"
+    echo "    end"
+    echo end
+    echo ""
+    echo "# Heal any registry entries whose stubs are missing on disk."
+    echo __mcomp_heal
 end >$fish_cnf/mcomp.fish
 
 # Remove stubs from a prior install (those with our managed-stub marker).
